@@ -1,9 +1,15 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mind Companion - Mental Health Chatbot</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='css/style.css') }}"
@@ -30,8 +36,19 @@
 
     <div class="container">
       <header>
-        <h1><i class="fas fa-brain"></i> Mind Companion</h1>
-        <p class="tagline">A supportive space for your mental wellbeing</p>
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">
+            <i class="fas fa-brain"></i>
+          </div>
+          <div>
+            <p class="eyebrow">Mental wellness assistant</p>
+            <h1>Mind Companion</h1>
+          </div>
+        </div>
+        <p class="tagline">
+          A calm, interview-ready demo for supportive chat, coping tools, and
+          crisis-aware guidance.
+        </p>
 
         <div class="ui-controls">
           <button class="dark-mode-toggle" id="darkModeToggle">
@@ -41,6 +58,36 @@
       </header>
 
       <main>
+        <section class="hero-panel" aria-label="Project overview">
+          <div class="hero-copy">
+            <p class="hero-kicker">Supportive conversation design</p>
+            <h2>
+              A polished mental health chatbot concept built for placement
+              conversations.
+            </h2>
+            <p class="hero-description">
+              This version pairs empathetic chat responses with emotion-aware
+              suggestions, cleaner UX, and better presentation for demos and
+              interviews.
+            </p>
+          </div>
+
+          <div class="hero-stats" aria-label="Project highlights">
+            <article class="stat-card">
+              <span class="stat-label">Chat flow</span>
+              <strong>Supportive, markdown-friendly responses</strong>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Guidance</span>
+              <strong>Exercises and resources based on concern level</strong>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Safety</span>
+              <strong>Crisis-aware fallback and escalation messaging</strong>
+            </article>
+          </div>
+        </section>
+
         <div class="mood-tracker" id="moodTracker">
           <h3>How are you feeling today?</h3>
           <div class="mood-options">
@@ -66,7 +113,30 @@
         </div>
 
         <div class="chat-container">
-          <div class="chat-messages" id="chatMessages">
+          <div class="chat-shell-header">
+            <div>
+              <p class="chat-label">Live support demo</p>
+              <h2>Conversation space</h2>
+            </div>
+            <div
+              class="chat-status"
+              id="sessionStatus"
+              aria-label="Session status"
+              data-level="low"
+            >
+              <span class="status-dot"></span>
+              <span class="status-text" id="sessionStatusText"
+                >Private session</span
+              >
+            </div>
+          </div>
+
+          <div
+            class="chat-messages"
+            id="chatMessages"
+            aria-live="polite"
+            aria-relevant="additions text"
+          >
             <div class="message bot-message">
               <div class="message-content">
                 <p>
@@ -92,9 +162,12 @@
           <div class="chat-input">
             <textarea
               id="userInput"
+              aria-label="Type your message"
               placeholder="Type your message here..."
             ></textarea>
-            <button id="sendButton"><i class="fas fa-paper-plane"></i></button>
+            <button id="sendButton" type="button" aria-label="Send message">
+              <i class="fas fa-paper-plane"></i>
+            </button>
           </div>
         </div>
 
@@ -128,7 +201,7 @@
       </main>
 
       <footer>
-        <button id="resetBtn" class="reset-button">
+        <button id="resetBtn" class="reset-button" type="button">
           <i class="fas fa-redo"></i> Reset Conversation
         </button>
         <p class="disclaimer">

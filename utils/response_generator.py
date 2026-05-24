@@ -28,7 +28,7 @@ else:
         print(f"Error listing models: {e}")
 
 # Set the model name to use - this one has been confirmed working
-MODEL_NAME = "gemini-1.5-flash"  # Using the tested and working model
+MODEL_NAME = "gemini-2.5-flash"  # Using the tested and working model
 
 # Backup responses in case API fails
 FALLBACK_RESPONSES = {
@@ -53,9 +53,9 @@ FALLBACK_RESPONSES = {
         "I hear that you're feeling exhausted. **Remember to be kind to yourself** during this time.\n\nBurnout often happens to people who care deeply and try hard. Your worth isn't tied to your productivity."
     ],
     "critical": [
-        "It sounds like you are going through a lot right now. **Please know that there's support available**.\n\nConsider reaching out to a crisis hotline or mental health professional. The **988 Suicide & Crisis Lifeline** is available 24/7 and can be reached by dialing or texting 988.",
-        "I'm concerned about what you're saying. **If you're in crisis, please reach out for immediate help**.\n\nThere are people who want to support you. The **Crisis Text Line** can be reached by texting HOME to 741741 anytime.",
-        "Your safety is important. **If you feel like you might hurt yourself, please contact a crisis support service now**.\n\nYou deserve support, and trained professionals are available 24/7 to talk with you about what you're experiencing."
+        "It sounds like you are going through a lot right now. **Please know that support is available immediately**.\n\nIf you are in danger or might act on these thoughts, call emergency services now. In the US and Canada, you can also call or text **988** for 24/7 crisis support.",
+        "I'm concerned about what you're saying. **If this feels urgent, please reach out for immediate help now**.\n\nYou do not need to handle this alone. In the US and Canada, the **Crisis Text Line** is available by texting **HOME** to **741741**.",
+        "Your safety is the priority right now. **Please contact a crisis support service or emergency help immediately if you might hurt yourself**.\n\nTrained counselors are available 24/7, and getting support now is the safest next step."
     ],
     "general": [
         "Thanks for sharing that with me.\n\nI appreciate your openness. How else can I support you today?",
@@ -64,7 +64,37 @@ FALLBACK_RESPONSES = {
     ]
 }
 
-def create_prompt(user_message, mental_health_data):
+def build_conversation_context(conversation_history, conversation_summary):
+    """
+    Build a compact conversation context block for the Gemini prompt.
+    """
+    context_parts = []
+
+    if conversation_summary:
+        context_parts.append(f"Conversation summary: {conversation_summary}")
+
+    recent_messages = conversation_history[-6:] if conversation_history else []
+    if recent_messages:
+        formatted_messages = []
+        for item in recent_messages:
+            role = item.get("role", "")
+            content = item.get("content", "").strip()
+            if not content:
+                continue
+
+            display_role = "User" if role == "user" else "Assistant"
+            cleaned_content = content.replace("\n", " ").strip()
+            if len(cleaned_content) > 220:
+                cleaned_content = cleaned_content[:217].rstrip() + "..."
+            formatted_messages.append(f"{display_role}: {cleaned_content}")
+
+        if formatted_messages:
+            context_parts.append("Recent messages:\n" + "\n".join(formatted_messages))
+
+    return "\n\n".join(context_parts)
+
+
+def create_prompt(user_message, mental_health_data, conversation_context=""):
     """
     Create a system prompt based on mental health data
     """
@@ -83,19 +113,18 @@ def create_prompt(user_message, mental_health_data):
         "1. TONE & STYLE:\n"
         "- Use a warm, compassionate, and understanding tone\n"
         "- Validate emotions and experiences\n"
-        "- Write responses in 3-4 sentence and exceed if there is a need \n"
+        "- Keep responses concise, natural, and human\n"
         "- Use phrases like 'I understand', 'It's completely normal to feel', 'You're not alone'\n\n"
         "2. RESPONSE STRUCTURE:\n"
-        "- If user is facing a problem, first notify him the issue he is facing"
         "- Start with emotional acknowledgment\n"
         "- Provide gentle guidance and support\n"
         "- Include one practical suggestion or coping strategy\n"
         "- End with a supportive statement\n\n"
         "3. RESOURCES:\n"
-        "-Provide resources only if the user asks for resources"
-        "- Include 1-2 relevant online resources or websites\n"
-        "- Suggest appropriate self-help tools or apps\n"
-        "- Mention credible mental health organizations\n\n"
+        "- Match resource suggestions to the detected concern level\n"
+        "- Include 1-2 relevant online resources or websites when appropriate\n"
+        "- Suggest appropriate self-help tools or apps when useful\n"
+        "- Mention credible mental health organizations for higher concern levels\n\n"
         "4. FORMATTING & READABILITY:\n"
         "- Use proper Markdown formatting in your responses\n"
         "- Split text into paragraphs (2-3 sentences per paragraph)\n"
@@ -108,6 +137,16 @@ def create_prompt(user_message, mental_health_data):
         "- Always prioritize user safety\n"
         "- Encourage professional help when appropriate\n\n"
     )
+
+    if conversation_context:
+        system_prompt += (
+            "6. CONTEXT:\n"
+            "- Use the supplied conversation summary and recent transcript to stay consistent\n"
+            "- Keep the response focused on the user's latest message\n"
+            "- Do not repeat previous advice verbatim unless it is still the best guidance\n\n"
+        )
+
+        system_prompt += f"Conversation context:\n{conversation_context}\n\n"
     
     # Add information about detected issues
     if mental_health_data['immediate_help']:
@@ -127,12 +166,25 @@ def create_prompt(user_message, mental_health_data):
             
     return system_prompt
 
-def generate_response(user_message, mental_health_data, conversation_history=None):
+def generate_response(
+    user_message,
+    mental_health_data,
+    conversation_history=None,
+    conversation_summary="",
+):
     """
     Generate a response using the Google Generative AI API with improved error handling
     """
     if conversation_history is None:
         conversation_history = []
+
+    if mental_health_data.get("immediate_help"):
+        return random.choice(FALLBACK_RESPONSES["critical"])
+
+    conversation_context = build_conversation_context(
+        conversation_history,
+        conversation_summary,
+    )
     
     # Default to using fallback responses
     use_fallback = False
@@ -144,7 +196,11 @@ def generate_response(user_message, mental_health_data, conversation_history=Non
             raise ValueError("GOOGLE_API_KEY environment variable is not set")
             
         # Create the prompt incorporating the mental health analysis
-        system_prompt = create_prompt(user_message, mental_health_data)
+        system_prompt = create_prompt(
+            user_message,
+            mental_health_data,
+            conversation_context,
+        )
         
         # Configure the model with simplified generation parameters
         generation_config = {
