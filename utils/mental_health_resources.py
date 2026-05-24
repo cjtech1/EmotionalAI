@@ -5,14 +5,14 @@ Mental Health Resources - Contains information about mental health resources
 # Crisis Resources
 CRISIS_RESOURCES = [
     {
-        "name": "National Suicide Prevention Lifeline",
-        "description": "24/7, free and confidential support for people in distress",
-        "contact": "1-800-273-8255",
-        "website": "https://suicidepreventionlifeline.org/"
+        "name": "988 Suicide & Crisis Lifeline",
+        "description": "24/7, free and confidential support for people in distress in the US and Canada",
+        "contact": "Call or text 988",
+        "website": "https://988lifeline.org/"
     },
     {
         "name": "Crisis Text Line",
-        "description": "Free 24/7 text support for those in crisis",
+        "description": "Free 24/7 text support for those in crisis in the US and Canada",
         "contact": "Text HOME to 741741",
         "website": "https://www.crisistextline.org/"
     }
@@ -95,19 +95,19 @@ def get_resources_by_concern(concern_level):
     
     if concern_level == "critical":
         response.update({
-            "message": "These resources can provide immediate support:",
+            "message": "These resources can provide immediate support right now:",
             "resources": CRISIS_RESOURCES,
             "priority": "high"
         })
     elif concern_level == "high":
         response.update({
-            "message": "Here are some helpful mental health resources:",
+            "message": "Here are some helpful mental health resources and urgent support options:",
             "resources": CRISIS_RESOURCES + GENERAL_RESOURCES[:1],
             "priority": "medium"
         })
     elif concern_level == "moderate":
         response.update({
-            "message": "These resources might be helpful:",
+            "message": "These resources might be helpful as you work through this:",
             "resources": GENERAL_RESOURCES + ONLINE_RESOURCES[:2],
             "priority": "low"
         })
