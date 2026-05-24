@@ -156,6 +156,9 @@ document.addEventListener("DOMContentLoaded", () => {
     userInput.value = "";
     showTypingIndicator();
 
+    const controller = new AbortController();
+    const requestTimeout = setTimeout(() => controller.abort(), 45000);
+
     fetch("/api/chat", {
       method: "POST",
       headers: {
@@ -163,17 +166,37 @@ document.addEventListener("DOMContentLoaded", () => {
         Accept: "application/json",
       },
       body: JSON.stringify({ message }),
+      signal: controller.signal,
     })
       .then((response) => {
         const contentType = response.headers.get("content-type");
 
         if (contentType && contentType.indexOf("application/json") !== -1) {
-          return response.json();
+          return response.json().then((payload) => {
+            if (!response.ok) {
+              const error = new Error(
+                payload.message ||
+                  `Request failed with status ${response.status}`,
+              );
+              error.payload = payload;
+              throw error;
+            }
+            return payload;
+          });
         }
 
         return response.text().then((text) => {
           try {
-            return JSON.parse(text);
+            const parsed = JSON.parse(text);
+            if (!response.ok) {
+              const error = new Error(
+                parsed.message ||
+                  `Request failed with status ${response.status}`,
+              );
+              error.payload = parsed;
+              throw error;
+            }
+            return parsed;
           } catch (parseError) {
             throw new Error(
               "Server did not return valid JSON. Response: " +
@@ -184,7 +207,11 @@ document.addEventListener("DOMContentLoaded", () => {
       })
       .then((data) => {
         removeTypingIndicator();
-        appendMessage(data.message, "bot");
+        const botMessage =
+          typeof data.message === "string" && data.message.trim()
+            ? data.message
+            : "I am having trouble generating a complete response right now. Please try again.";
+        appendMessage(botMessage, "bot");
 
         if (data.concern_level) {
           updateSessionStatus(data.concern_level);
@@ -199,7 +226,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         displaySuggestions(
-          data.suggestions || buildFallbackSuggestions(data.message),
+          data.suggestions || buildFallbackSuggestions(botMessage),
         );
         scrollToBottom();
       })
@@ -208,6 +235,13 @@ document.addEventListener("DOMContentLoaded", () => {
         removeTypingIndicator();
 
         let errorMessage = "Sorry, I encountered an error. Please try again.";
+
+        if (error.name === "AbortError") {
+          errorMessage =
+            "The request is taking longer than expected. Please try again in a moment.";
+        } else if (error.message && error.message.trim()) {
+          errorMessage = error.message;
+        }
 
         if (error.message && error.message.includes("Response:")) {
           try {
@@ -224,6 +258,7 @@ document.addEventListener("DOMContentLoaded", () => {
         appendMessage(errorMessage, "bot");
       })
       .finally(() => {
+        clearTimeout(requestTimeout);
         isSending = false;
         setComposerDisabled(false);
         userInput.focus();
@@ -236,9 +271,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
+    const safeContent =
+      typeof content === "string" ? content : String(content || "");
 
     if (sender === "bot") {
-      contentDiv.innerHTML = marked.parse(content);
+      try {
+        contentDiv.innerHTML = marked.parse(safeContent);
+      } catch (renderError) {
+        console.error("Markdown render error:", renderError);
+        const paragraph = document.createElement("p");
+        paragraph.textContent = safeContent;
+        contentDiv.appendChild(paragraph);
+      }
 
       const reactionsDiv = document.createElement("div");
       reactionsDiv.className = "message-reactions";
@@ -273,7 +317,7 @@ document.addEventListener("DOMContentLoaded", () => {
       contentDiv.appendChild(reactionsDiv);
     } else {
       const paragraph = document.createElement("p");
-      paragraph.textContent = content;
+      paragraph.textContent = safeContent;
       contentDiv.appendChild(paragraph);
     }
 
