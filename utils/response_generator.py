@@ -5,8 +5,14 @@ Response Generator - Uses Google Generative AI API to generate empathetic respon
 import os
 import google.generativeai as genai
 import random
+import time
 from dotenv import load_dotenv
 import traceback
+
+try:
+    from google.api_core import exceptions as google_exceptions
+except Exception:  # pragma: no cover - fallback if dependency layout changes
+    google_exceptions = None
 
 # Load environment variables
 load_dotenv()
@@ -17,18 +23,12 @@ if not api_key:
     print("WARNING: GOOGLE_API_KEY not found in .env file!")
 else:
     genai.configure(api_key=api_key)
-    # List available models to debug
-    try:
-        available_models = []
-        for model in genai.list_models():
-            if "generateContent" in model.supported_generation_methods:
-                available_models.append(model.name)
-                print(f"Available model: {model.name}")
-    except Exception as e:
-        print(f"Error listing models: {e}")
 
 # Set the model name to use - this one has been confirmed working
-MODEL_NAME = "gemini-2.5-flash"  # Using the tested and working model
+MODEL_NAME = "gemini-3.1-flash-lite"  # Using the tested and working model
+MAX_OUTPUT_TOKENS = 800
+MAX_RETRIES = 2
+BASE_RETRY_DELAY_SECONDS = 1.2
 
 # Backup responses in case API fails
 FALLBACK_RESPONSES = {
@@ -63,6 +63,74 @@ FALLBACK_RESPONSES = {
         "It sounds like you're going through a lot. **How can I best support you right now**?\n\nSometimes just having someone to listen can make a difference."
     ]
 }
+
+
+def _is_transient_model_error(error):
+    if google_exceptions is not None:
+        transient_types = (
+            google_exceptions.ResourceExhausted,
+            google_exceptions.ServiceUnavailable,
+            google_exceptions.DeadlineExceeded,
+            google_exceptions.InternalServerError,
+            google_exceptions.TooManyRequests,
+        )
+        if isinstance(error, transient_types):
+            return True
+
+    error_text = str(error).lower()
+    transient_markers = ["429", "resourceexhausted", "503", "timeout", "temporar"]
+    return any(marker in error_text for marker in transient_markers)
+
+
+def _extract_response_text(response):
+    try:
+        text = getattr(response, "text", None)
+        if text and text.strip():
+            return text.strip()
+    except Exception:
+        # Some SDK responses raise when text is unavailable (e.g., filtered).
+        pass
+
+    parts_text = []
+    candidates = getattr(response, "candidates", None) or []
+    for candidate in candidates:
+        content = getattr(candidate, "content", None)
+        parts = getattr(content, "parts", None) or []
+        for part in parts:
+            part_text = getattr(part, "text", None)
+            if part_text:
+                parts_text.append(part_text)
+
+    joined = "\n".join(parts_text).strip()
+    return joined if joined else None
+
+
+def _extract_finish_reason(response):
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return ""
+
+    finish_reason = getattr(candidates[0], "finish_reason", None)
+    if finish_reason is None:
+        return ""
+
+    finish_name = getattr(finish_reason, "name", None)
+    if finish_name:
+        return str(finish_name)
+
+    return str(finish_reason)
+
+
+def _get_fallback_response(mental_health_data):
+    if mental_health_data['immediate_help']:
+        return random.choice(FALLBACK_RESPONSES["critical"])
+    if mental_health_data['anxiety'] > 0.3:
+        return random.choice(FALLBACK_RESPONSES["anxiety"])
+    if mental_health_data['depression'] > 0.3:
+        return random.choice(FALLBACK_RESPONSES["depression"])
+    if mental_health_data['burnout'] > 0.3:
+        return random.choice(FALLBACK_RESPONSES["burnout"])
+    return random.choice(FALLBACK_RESPONSES["general"])
 
 def build_conversation_context(conversation_history, conversation_summary):
     """
@@ -186,64 +254,52 @@ def generate_response(
         conversation_summary,
     )
     
-    # Default to using fallback responses
-    use_fallback = False
-        
-    try:
-        # Check if API key is available
-        if not os.getenv("GOOGLE_API_KEY"):
-            print("No Google API key found - using fallback response")
-            raise ValueError("GOOGLE_API_KEY environment variable is not set")
-            
-        # Create the prompt incorporating the mental health analysis
-        system_prompt = create_prompt(
-            user_message,
-            mental_health_data,
-            conversation_context,
-        )
-        
-        # Configure the model with simplified generation parameters
-        generation_config = {
-            "temperature": 0.7,
-            "max_output_tokens": 800,
-        }
+    if not api_key:
+        print("No Google API key found - using fallback response")
+        return _get_fallback_response(mental_health_data)
 
+    system_prompt = create_prompt(
+        user_message,
+        mental_health_data,
+        conversation_context,
+    )
+
+    generation_config = {
+        "temperature": 0.7,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+    }
+
+    prompt = f"{system_prompt}\n\nUser: {user_message}\n\nResponse:"
+    last_error = None
+
+    for attempt in range(MAX_RETRIES + 1):
         try:
-            # Initialize the model with recommended model
             model = genai.GenerativeModel(
                 model_name=MODEL_NAME,
-                generation_config=generation_config
+                generation_config=generation_config,
             )
-            
-            # Create prompt with system instructions and user message
-            prompt = f"{system_prompt}\n\nUser: {user_message}\n\nResponse:"
-            
-            # Generate the response
             response = model.generate_content(prompt)
-            
-            # Return the text content
-            return response.text
-        
+            response_text = _extract_response_text(response)
+            finish_reason = _extract_finish_reason(response).upper()
+
+            if not response_text:
+                raise ValueError("Model returned an empty response")
+
+            if "MAX_TOKENS" in finish_reason:
+                # Avoid abrupt endings when the model stops due to token budget.
+                response_text = response_text.rstrip() + "\n\nIf you want, I can continue from here."
+
+            return response_text
         except Exception as model_error:
-            print(f"Error with {MODEL_NAME}: {model_error}")
+            last_error = model_error
+            print(f"Error with {MODEL_NAME} (attempt {attempt + 1}/{MAX_RETRIES + 1}): {model_error}")
             print(traceback.format_exc())
-            use_fallback = True
-            raise model_error
-            
-    except Exception as e:
-        print(f"Error generating response with Google Gemini API: {e}")
-        print(traceback.format_exc())
-        use_fallback = True
-    
-    # Use fallback responses if API fails
-    if use_fallback:
-        if mental_health_data['immediate_help']:
-            return random.choice(FALLBACK_RESPONSES["critical"])
-        elif mental_health_data['anxiety'] > 0.3:
-            return random.choice(FALLBACK_RESPONSES["anxiety"])
-        elif mental_health_data['depression'] > 0.3:
-            return random.choice(FALLBACK_RESPONSES["depression"])  
-        elif mental_health_data['burnout'] > 0.3:
-            return random.choice(FALLBACK_RESPONSES["burnout"])
-        else:
-            return random.choice(FALLBACK_RESPONSES["general"])
+
+            should_retry = attempt < MAX_RETRIES and _is_transient_model_error(model_error)
+            if should_retry:
+                time.sleep(BASE_RETRY_DELAY_SECONDS * (attempt + 1))
+                continue
+            break
+
+    print(f"Error generating response with Google Gemini API: {last_error}")
+    return _get_fallback_response(mental_health_data)
